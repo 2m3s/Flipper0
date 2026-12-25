@@ -38,47 +38,53 @@ npm test
 npm start                 # or: pm2 start ecosystem.config.js
 ```
 
-In `.env`, set `FLIPPER0_TOKENS` to one or more random tokens (one per person), for example:
 
-```sh
-node -e "console.log(require('crypto').randomBytes(24).toString('base64url'))"
-```
+### Sign-in (no keys)
 
-`HOST=127.0.0.1` keeps it local (put a reverse proxy with HTTPS in front). `HOST=0.0.0.0` serves your LAN. If you
-expose it to the internet, use HTTPS so tokens aren't sent in clear text.
+Players sign in with their Minecraft account automatically, the same way a Minecraft server checks you when you join:
+the server gives the mod a one-time id, the mod tells Mojang's session server it joined that id, and the server asks
+Mojang (`hasJoined`) which account did. The player's Minecraft access token only ever goes to Mojang; the Flipper0
+server sees just the username and gets back the account's UUID. It then hands the mod a random session token that
+expires after 12 hours and is kept in memory on both sides, never written to disk.
+
+In `.env`, choose who may sign in:
+
+- `FLIPPER0_ALLOW=Name1,Name2,<uuid>`: only these Minecraft accounts.
+- `FLIPPER0_OPEN=1`: any genuine Minecraft account.
+
+`HOST=127.0.0.1` keeps it local (put a reverse proxy with HTTPS in front). `HOST=0.0.0.0` serves your LAN or
+Tailscale. If you expose it to the internet, use HTTPS so session tokens aren't sent in clear text.
 
 | Endpoint | |
 | --- | --- |
-| `GET /health` | `{ ok: true }`, no token |
+| `GET /health` | `{ ok: true }`, no sign-in |
+| `POST /v1/auth/challenge` | `{ serverId }`, single use, 60 s |
+| `POST /v1/auth/verify` | `{ username, serverId }` -> `{ token, name, expiresAt }` |
 | `GET /v1/status` | scanner status |
 | `GET /v1/flips?after=<ms>` | recent flips |
 | `GET /v1/stream` | Server-Sent Events, one `flip` event per flip |
 
-Send the token as `Authorization: Bearer <token>`.
+Send the session token as `Authorization: Bearer <token>`.
 
 ## Mod
 
 Needs Fabric Loader 0.19.3+, Fabric API and Java 25. Build with `cd mod && ./gradlew build`; the jar is in
 `mod/build/libs/`.
 
-In game, run `/flipper0` to open the settings screen, set your server and filter, and pick an **Open key**. Then set your token:
+Everything is in one place: run **`/flipper0`** to open the settings screen. There are no other commands.
 
-```
-/flipper0 token <your token>
-```
-
-| Command | |
+| In the screen | |
 | --- | --- |
-| `/flipper0` | open the settings screen: profit, margin, sales/day, max cost, sell time, price swing, item age, presets, server and open key |
-| `/flipper0 status` | connection status and filter |
-| `/flipper0 on` / `off` | turn the feed on or off |
-| `/flipper0 server <url>` / `token <token>` | where to connect |
-| `/flipper0 preset highmargin` / `default` | load a filter preset |
-| `/flipper0 minprofit 8m`, `minpercent 8`, `minvolume 1`, `maxcost 500m` | tune the filter |
-| `/flipper0 best` | open the best flip from the last 20 s |
-| `/flipper0 sound`, `/flipper0 hypixelonly` | toggles |
-| `/flipper0 reload` | reload `config/flipper0.json` after editing it |
-| `/flipper0 test` | show a sample flip line |
+| Status line | whether you're connected, who you're signed in as, flips received |
+| Min profit, min margin %, min sales/day, max cost | the basic filter |
+| Max sell days, max swing %, min item age, priority profit | the stricter filter |
+| Server | your Flipper0 server, e.g. `http://<server-ip>:3010` |
+| Feed / Sound / Hypixel only / Finder | toggles |
+| High margin preset / Default preset | load a filter preset |
+| Open key | set the key that opens the newest flip |
+| Open best flip | open the most profitable flip from the last 20 s |
+| Test line | show an example flip in chat |
+| Reload file | re-read `config/flipper0.json` after editing it by hand |
 
 ### Opening flips
 
@@ -88,16 +94,12 @@ from the last 30 seconds that you haven't opened yet. Clicking the chat line doe
 
 ### Filter
 
-`config/flipper0.json` holds the whole filter. On top of the basics, it has:
+`config/flipper0.json` holds the whole filter. On top of what the screen shows, it has:
 
-- `maxSellDays`: hide items that take longer than this to sell.
-- `maxVolatility`: hide items whose sale prices swing more than this many percent.
-- `minAgeDays`: hide items first seen less than this many days ago.
 - `rules`: extra margin rules, e.g. "8-15M profit needs 12%+".
 - `blacklist` / `whitelist`: words matched against the item name and key.
-- `priorityProfit`: flips at or over this profit play a higher sound and win `/flipper0 best`.
 
-The **highmargin** preset: 8M+ profit, 8%+, sells at least once a day, sells within 2 days, price swing under 40%, no
+The **High margin** preset: 8M+ profit, 8%+, sells at least once a day, sells within 2 days, price swing under 40%, no
 items under 7 days old, 8-15M flips need 12%+, buys over 250M need 12%+, 30M+ flips are priority.
 
 ## License

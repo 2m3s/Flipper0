@@ -19,6 +19,7 @@ import java.util.function.Supplier;
 /** /flipper0: margins, profit and the rest of the filter, the server address and the open key. */
 public final class SettingsScreen extends Screen {
     private static final int PANEL_W = 340;
+    private static final int PANEL_H = 300;
     private static final int ROW = 24;
     private static final int LABEL_W = 92;
     private static final int BOX_W = 66;
@@ -41,7 +42,7 @@ public final class SettingsScreen extends Screen {
     }
 
     private int left() { return (width - PANEL_W) / 2; }
-    private int top() { return Math.max(6, (height - 270) / 2); }
+    private int top() { return Math.max(6, (height - PANEL_H) / 2); }
 
     @Override
     protected void init() {
@@ -76,9 +77,7 @@ public final class SettingsScreen extends Screen {
         serverBox.setValue(s.server == null ? "" : s.server);
         addRenderableWidget(serverBox);
         y += ROW;
-        labels.add(new Label("Token: " + (s.token == null || s.token.isBlank() ? "not set" : "set") + "   (/flipper0 token <token>)",
-            x1, y + 6, "Kept out of this screen so it can't show up on stream"));
-        y += ROW;
+        y += 4;
 
         int bw = (PANEL_W - 16 - 3 * 4) / 4;
         int bx = x1;
@@ -112,6 +111,31 @@ public final class SettingsScreen extends Screen {
                 minecraft.gui.setScreen(new KeyBindsScreen(this, minecraft.options));
             }).bounds(x1 + 2 * (hw + 4), y, hw, 20)
             .tooltip(Tooltip.create(Component.literal("Press it when a flip comes in to open that auction. You still press Buy yourself.")))
+            .build());
+        y += ROW;
+
+        addRenderableWidget(Button.builder(Component.literal("Open best flip"), b -> {
+                if (!apply()) return;
+                String why = Flipper0.openBest();
+                if (why == null) minecraft.gui.setScreen(null); else fail(why);
+            }).bounds(x1, y, hw, 20)
+            .tooltip(Tooltip.create(Component.literal("Opens the most profitable flip from the last 20 seconds (priority flips first).")))
+            .build());
+        addRenderableWidget(Button.builder(Component.literal("Test line"), b -> {
+                Flipper0.sendTestLine();
+                status = "Sent an example flip to chat";
+                statusBad = false;
+            }).bounds(x1 + hw + 4, y, hw, 20)
+            .tooltip(Tooltip.create(Component.literal("Shows what a flip looks like in chat.")))
+            .build());
+        addRenderableWidget(Button.builder(Component.literal("Reload file"), b -> {
+                Settings.load();
+                Flipper0.restartFeed();
+                status = "Reloaded config/flipper0.json";
+                statusBad = false;
+                rebuild();
+            }).bounds(x1 + 2 * (hw + 4), y, hw, 20)
+            .tooltip(Tooltip.create(Component.literal("Re-reads config/flipper0.json after you edit it by hand (rules, blacklist, whitelist).")))
             .build());
         y += ROW + 4;
         statusY = y + 6;
@@ -217,7 +241,9 @@ public final class SettingsScreen extends Screen {
         super.extractRenderState(g, mouseX, mouseY, delta);
         int l = left(), t = top();
         g.text(font, Component.literal("Flipper0").withStyle(ChatFormatting.AQUA, ChatFormatting.BOLD), l + 8, t + 8, 0xFFFFFFFF, true);
-        g.text(font, Flipper0.feedState(), l + 70, t + 8, 0xFF9AA4B2, false);
+        String feed = Flipper0.feedState() + (Flipper0.connected() ? " \u00b7 " + Flipper0.received() + " flips received" : "");
+        g.text(font, feed, l + 70, t + 8, Flipper0.connected() ? 0xFF66FF88 : 0xFF9AA4B2, false);
+        g.text(font, "Signs in with your Minecraft account automatically, no key needed", l + 8, t + PANEL_H - 12, 0xFF6C7480, false);
         for (Label label : labels) g.text(font, label.text(), label.x(), label.y(), 0xFFD0D6DE, false);
         if (!status.isEmpty()) {
             g.text(font, status, l + 8, statusY, statusBad ? 0xFFFF6666 : 0xFF66FF88, false);

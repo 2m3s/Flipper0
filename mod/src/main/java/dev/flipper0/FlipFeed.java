@@ -22,6 +22,11 @@ public final class FlipFeed {
     private volatile String state = "Not started";
     private volatile long connectedAt;
     private volatile int received;
+    /** Session from the last sign-in, and the server it is for. Memory only. */
+    private volatile Login.Session session;
+    private volatile String sessionBase = "";
+    /** Set when the server says this account isn't allowed: don't ask Mojang again until settings change. */
+    private volatile boolean refused;
 
     public FlipFeed(Consumer<Flip> onFlip) {
         this.onFlip = onFlip;
@@ -30,6 +35,8 @@ public final class FlipFeed {
     public String state() { return state; }
     public long connectedAt() { return connectedAt; }
     public int received() { return received; }
+    /** The Minecraft name the server signed us in as, or null. */
+    public String signedInAs() { Login.Session s = session; return s == null ? null : s.name(); }
 
     /** Drop the current connection and reconnect with the latest settings. */
     public void restart() {
@@ -48,13 +55,14 @@ public final class FlipFeed {
             Settings s = Settings.get();
             int gen = generation;
             if (!s.enabled) { state = "Off"; connectedAt = 0; sleep(1_000); continue; }
-            if (s.server == null || s.server.isBlank()) { state = "No server set (/flipper0 server <url>)"; connectedAt = 0; sleep(1_000); continue; }
+            if (s.server == null || s.server.isBlank()) { state = "No server set"; connectedAt = 0; sleep(1_000); continue; }
             try {
                 String code = stream(s, gen);
                 if (code != null) {
                     state = code;
                     connectedAt = 0;
-                    waitOrRestart(gen, 60_000);
+                    waitOrRestart(gen, refused ? Long.MAX_VALUE / 2 : 60_000);
+                    refused = false;
                     continue;
                 }
                 backoff = 2_000;
@@ -76,14 +84,27 @@ public final class FlipFeed {
             .header("accept", "text/event-stream")
             .header("user-agent", "Flipper0-mod")
             .GET();
-        if (s.token != null && !s.token.isBlank()) req.header("authorization", "Bearer " + s.token.trim());
+        Login.Session current = session;
+        if (current == null || !base.equals(sessionBase) || current.expiresAt() - System.currentTimeMillis() < 60_000) {
+            state = "Signing in to " + base;
+            try {
+                current = Login.signIn(http, base);
+            } catch (Login.NotAllowed e) {
+                session = null;
+                refused = true;
+                return e.getMessage() + " (change the server or turn the feed off and on to retry)";
+            }
+            session = current;
+            sessionBase = base;
+        }
+        req.header("authorization", "Bearer " + current.token());
         state = "Connecting to " + base;
         HttpResponse<InputStream> res = http.send(req.build(), HttpResponse.BodyHandlers.ofInputStream());
-        if (res.statusCode() == 401) { res.body().close(); return "Server refused the token (/flipper0 token <token>)"; }
+        if (res.statusCode() == 401) { res.body().close(); session = null; state = "Session ended, signing in again"; return null; }
         if (res.statusCode() == 429) { res.body().close(); return "Server has too many connections, retrying in a minute"; }
         if (res.statusCode() != 200) { res.body().close(); return "Server answered " + res.statusCode(); }
 
-        state = "Connected to " + base;
+        state = "Connected as " + current.name();
         connectedAt = System.currentTimeMillis();
         try (BufferedReader in = new BufferedReader(new InputStreamReader(res.body(), StandardCharsets.UTF_8))) {
             String event = "message";

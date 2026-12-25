@@ -10,14 +10,13 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
-/** config/flipper0.json. Each player sets their own server address and token here; nothing is built in. */
+/** config/flipper0.json. Each player sets their own server address; sign-in uses their Minecraft account. */
 public final class Settings {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve("flipper0.json");
 
     /** e.g. http://<server-ip>:3010 or https://flips.example.com */
     public String server = "";
-    public String token = "";
     public boolean enabled = true;
     /** Only show flips while connected to Hypixel. */
     public boolean onlyOnHypixel = true;

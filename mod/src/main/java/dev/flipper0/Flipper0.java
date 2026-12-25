@@ -1,9 +1,7 @@
 package dev.flipper0;
 
 import com.mojang.brigadier.CommandDispatcher;
-import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
-import com.mojang.brigadier.context.CommandContext;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
@@ -24,7 +22,6 @@ import org.slf4j.LoggerFactory;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.Locale;
-import java.util.function.BiConsumer;
 
 public final class Flipper0 implements ClientModInitializer {
     public static final Logger LOG = LoggerFactory.getLogger("Flipper0");
@@ -155,119 +152,28 @@ public final class Flipper0 implements ClientModInitializer {
             .withHoverEvent(new HoverEvent.ShowText(hover)));
     }
 
-    // ---------- commands ----------
+    // ---------- command ----------
 
+    /** /flipper0 only opens the settings screen; everything else is a button there. */
     private static void register(CommandDispatcher<FabricClientCommandSource> dispatcher, String name) {
         LiteralArgumentBuilder<FabricClientCommandSource> root = ClientCommands.literal(name)
             // The screen opens next tick: the chat screen closes after the command runs and would replace it.
-            .executes(c -> { SettingsScreen.open(); return 1; })
-            .then(ClientCommands.literal("gui").executes(c -> { SettingsScreen.open(); return 1; }))
-            .then(ClientCommands.literal("status").executes(c -> status(c)))
-            .then(ClientCommands.literal("on").executes(c -> toggle(c, true)))
-            .then(ClientCommands.literal("off").executes(c -> toggle(c, false)))
-            .then(ClientCommands.literal("sound").executes(c -> {
-                Settings.get().sound = !Settings.get().sound;
-                Settings.save();
-                return say(c, "Flip sound " + (Settings.get().sound ? "on" : "off") + ".");
-            }))
-            .then(ClientCommands.literal("hypixelonly").executes(c -> {
-                Settings.get().onlyOnHypixel = !Settings.get().onlyOnHypixel;
-                Settings.save();
-                return say(c, "Only on Hypixel: " + (Settings.get().onlyOnHypixel ? "yes" : "no") + ".");
-            }))
-            .then(ClientCommands.literal("server")
-                .then(ClientCommands.argument("url", StringArgumentType.greedyString()).executes(c -> {
-                    String url = StringArgumentType.getString(c, "url").trim();
-                    if (!url.startsWith("http://") && !url.startsWith("https://")) return say(c, "The address must start with http:// or https://");
-                    Settings.get().server = url;
-                    Settings.save();
-                    feed.restart();
-                    return say(c, "Server set to " + url + ".");
-                })))
-            .then(ClientCommands.literal("token")
-                .then(ClientCommands.argument("token", StringArgumentType.greedyString()).executes(c -> {
-                    Settings.get().token = StringArgumentType.getString(c, "token").trim();
-                    Settings.save();
-                    feed.restart();
-                    return say(c, "Token saved.");
-                })))
-            .then(ClientCommands.literal("preset")
-                .then(ClientCommands.literal("highmargin").executes(c -> preset(c, "high margin", Settings.Filter.highMargin())))
-                .then(ClientCommands.literal("default").executes(c -> preset(c, "default", Settings.Filter.defaults()))))
-            .then(number("minprofit", (f, v) -> f.minProfit = v))
-            .then(number("maxcost", (f, v) -> f.maxCost = v))
-            .then(decimal("minpercent", (f, v) -> f.minPercent = v))
-            .then(decimal("minvolume", (f, v) -> f.minVolume = v))
-            .then(ClientCommands.literal("best").executes(Flipper0::best))
-            .then(ClientCommands.literal("reload").executes(c -> {
-                Settings.load();
-                feed.restart();
-                return say(c, "Reloaded config/flipper0.json.");
-            }))
-            .then(ClientCommands.literal("test").executes(c -> {
-                Flip f = new Flip();
-                f.id = "00000000000000000000000000000000";
-                f.item = "Example Hyperion";
-                f.cost = 600_000_000; f.target = 680_000_000; f.profit = 56_200_000; f.percent = 9.4;
-                f.source = "LBIN"; f.lowestBin = 680_000_000L; f.median = 700_000_000L; f.volume = 4.3;
-                c.getSource().sendFeedback(line(f));
-                return 1;
-            }));
+            .executes(c -> { SettingsScreen.open(); return 1; });
         dispatcher.register(root);
     }
 
-    private static LiteralArgumentBuilder<FabricClientCommandSource> number(String name, BiConsumer<Settings.Filter, Long> set) {
-        return ClientCommands.literal(name).then(ClientCommands.argument("value", StringArgumentType.word()).executes(c -> {
-            try {
-                long v = Coins.parse(StringArgumentType.getString(c, "value"));
-                set.accept(Settings.get().filter, v);
-                Settings.save();
-                return say(c, name + " set to " + Coins.shortly(v) + ".");
-            } catch (NumberFormatException e) {
-                return say(c, "Not a number. Try 8m, 500k or 1.5b.");
-            }
-        }));
+    // ---------- actions for the settings screen ----------
+
+    static int received() {
+        return feed == null ? 0 : feed.received();
     }
 
-    private static LiteralArgumentBuilder<FabricClientCommandSource> decimal(String name, BiConsumer<Settings.Filter, Double> set) {
-        return ClientCommands.literal(name).then(ClientCommands.argument("value", StringArgumentType.word()).executes(c -> {
-            try {
-                double v = Double.parseDouble(StringArgumentType.getString(c, "value"));
-                if (v < 0 || Double.isNaN(v)) throw new NumberFormatException();
-                set.accept(Settings.get().filter, v);
-                Settings.save();
-                return say(c, name + " set to " + v + ".");
-            } catch (NumberFormatException e) {
-                return say(c, "Not a number.");
-            }
-        }));
+    static boolean connected() {
+        return feed != null && feed.connectedAt() > 0;
     }
 
-    private static int status(CommandContext<FabricClientCommandSource> c) {
-        Settings s = Settings.get();
-        Settings.Filter f = s.filter;
-        say(c, feed.state() + (feed.connectedAt() > 0 ? " (" + feed.received() + " flips received)" : ""));
-        say(c, "Filter: " + Coins.shortly(f.minProfit) + "+ profit, " + f.minPercent + "%+, " + f.minVolume + "+/day"
-            + (f.maxCost > 0 ? ", max cost " + Coins.shortly(f.maxCost) : "")
-            + (f.rules.isEmpty() ? "" : ", " + f.rules.size() + " extra rule(s)"));
-        return say(c, "Commands: gui, on, off, server <url>, token <token>, preset highmargin|default, minprofit, minpercent, minvolume, maxcost, best, sound, hypixelonly, reload, test");
-    }
-
-    private static int toggle(CommandContext<FabricClientCommandSource> c, boolean on) {
-        Settings.get().enabled = on;
-        Settings.save();
-        feed.restart();
-        return say(c, "Flipper0 " + (on ? "on." : "off."));
-    }
-
-    private static int preset(CommandContext<FabricClientCommandSource> c, String name, Settings.Filter filter) {
-        Settings.get().filter = filter;
-        Settings.save();
-        return say(c, "Using the " + name + " filter.");
-    }
-
-    /** Opens the most profitable flip shown in the last 20 seconds; priority flips win. */
-    private static int best(CommandContext<FabricClientCommandSource> c) {
+    /** Opens the most profitable flip shown in the last 20 seconds; priority flips win. null if it opened. */
+    static String openBest() {
         long now = System.currentTimeMillis();
         long priority = Settings.get().filter.priorityProfit;
         Flip pick = null;
@@ -279,15 +185,22 @@ public final class Flipper0 implements ClientModInitializer {
                 if ((sp && !pp) || (sp == pp && s.flip().profit > pick.profit)) pick = s.flip();
             }
         }
-        if (pick == null) return say(c, "No flips in the last 20 seconds.");
+        if (pick == null) return "No flips in the last 20 seconds";
         Minecraft mc = Minecraft.getInstance();
-        if (mc.getConnection() == null) return say(c, "Not connected to a server.");
+        if (mc.getConnection() == null) return "Not connected to a server";
         open(mc, pick);
-        return 1;
+        return null;
     }
 
-    private static int say(CommandContext<FabricClientCommandSource> c, String text) {
-        c.getSource().sendFeedback(prefix().append(Component.literal(text).withStyle(ChatFormatting.GRAY)));
-        return 1;
+    /** Posts an example flip line to chat. */
+    static void sendTestLine() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null) return;
+        Flip f = new Flip();
+        f.id = "00000000000000000000000000000000";
+        f.item = "Example Hyperion";
+        f.cost = 600_000_000; f.target = 680_000_000; f.profit = 56_200_000; f.percent = 9.4;
+        f.source = "LBIN"; f.lowestBin = 680_000_000L; f.median = 700_000_000L; f.volume = 4.3;
+        mc.player.sendSystemMessage(line(f).append(keyHint()));
     }
 }
