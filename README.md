@@ -6,11 +6,13 @@ Flipper0 has two parts:
 
 - **`server/`**: a small Node.js service you run yourself (a home server, a VPS, your own PC). It watches Hypixel's
   public SkyBlock auction API, finds BIN listings priced under the market and streams them out.
-- **`mod/`**: a Fabric client mod for Minecraft 26.2. It connects to *your* server and posts each flip that passes
-  your filter in chat. Click a flip to open the auction.
+- **`mod/`**: a Fabric client mod for Minecraft 26.2. It is only a front-end: install it, join Hypixel with a real
+  Minecraft account, and flips arrive in chat. Press your open key (or click the line) to open the auction.
 
-Nothing is hosted for you and no addresses or tokens are built in: every player points the mod at a server they run
-or were given access to.
+All the work happens on the server: scanning, pricing, each player's filter (saved under their Minecraft UUID) and
+deciding what to send whom. The mod signs in with the player's Minecraft account on its own, so there are no keys.
+The server address is baked into each build (`flipper0_server` in `mod/gradle.properties`); put the server behind a
+proxy or tunnel with HTTPS so players never see its real IP.
 
 The mod only reads and displays. It never buys, clicks or sends anything on its own: you open and buy every auction
 yourself.
@@ -60,6 +62,7 @@ Tailscale. If you expose it to the internet, use HTTPS so session tokens aren't 
 | `GET /health` | `{ ok: true }`, no sign-in |
 | `POST /v1/auth/challenge` | `{ serverId }`, single use, 60 s |
 | `POST /v1/auth/verify` | `{ username, serverId }` -> `{ token, name, expiresAt }` |
+| `GET /v1/settings`, `PUT /v1/settings`, `POST /v1/settings/preset` | your filter |
 | `GET /v1/status` | scanner status |
 | `GET /v1/flips?after=<ms>` | recent flips |
 | `GET /v1/stream` | Server-Sent Events, one `flip` event per flip |
@@ -71,20 +74,21 @@ Send the session token as `Authorization: Bearer <token>`.
 Needs Fabric Loader 0.19.3+, Fabric API and Java 25. Build with `cd mod && ./gradlew build`; the jar is in
 `mod/build/libs/`.
 
-Everything is in one place: run **`/flipper0`** to open the settings screen. There are no other commands.
+Everything is in one place: run **`/flipper0`** to open the settings screen. There are no other commands. Your filter
+is loaded from and saved to the server under your Minecraft account, so it follows you to any PC. Only the toggles
+and keys are kept locally, in `config/flipper0.json`.
 
 | In the screen | |
 | --- | --- |
 | Status line | whether you're connected, who you're signed in as, flips received |
 | Min profit, min margin %, min sales/day, max cost | the basic filter |
 | Max sell days, max swing %, min item age, priority profit | the stricter filter |
-| Server | your Flipper0 server, e.g. `http://<server-ip>:3010` |
 | Feed / Sound / Hypixel only / Finder | toggles |
 | High margin preset / Default preset | load a filter preset |
 | Open key | set the key that opens the newest flip |
 | Open best flip | open the most profitable flip from the last 20 s |
 | Test line | show an example flip in chat |
-| Reload file | re-read `config/flipper0.json` after editing it by hand |
+| Reconnect | sign in again and reconnect the feed |
 
 ### Opening flips
 
@@ -94,10 +98,11 @@ from the last 30 seconds that you haven't opened yet. Clicking the chat line doe
 
 ### Filter
 
-`config/flipper0.json` holds the whole filter. On top of what the screen shows, it has:
+The server applies your filter before sending anything. Besides what the screen shows, it has `rules` (extra margin
+rules, e.g. "8-15M profit needs 12%+") and `blacklist` / `whitelist` words, set by the presets.
 
-- `rules`: extra margin rules, e.g. "8-15M profit needs 12%+".
-- `blacklist` / `whitelist`: words matched against the item name and key.
+Running your own server? Set `flipper0_server` in `mod/gradle.properties` before building, or set `serverOverride` in
+`config/flipper0.json`.
 
 The **High margin** preset: 8M+ profit, 8%+, sells at least once a day, sells within 2 days, price swing under 40%, no
 items under 7 days old, 8-15M flips need 12%+, buys over 250M need 12%+, 30M+ flips are priority.

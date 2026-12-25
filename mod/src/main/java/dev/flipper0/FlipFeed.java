@@ -1,30 +1,22 @@
 package dev.flipper0;
 
-import com.google.gson.Gson;
 
 import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.URI;
-import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.util.function.Consumer;
 
 /** Keeps one Server-Sent Events connection to the Flipper0 server open and hands each flip to a listener. */
 public final class FlipFeed {
-    private static final Gson GSON = new Gson();
-    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
     private final Consumer<Flip> onFlip;
     private volatile int generation;
     private volatile String state = "Not started";
     private volatile long connectedAt;
     private volatile int received;
-    /** Session from the last sign-in, and the server it is for. Memory only. */
-    private volatile Login.Session session;
-    private volatile String sessionBase = "";
     /** Set when the server says this account isn't allowed: don't ask Mojang again until settings change. */
     private volatile boolean refused;
 
@@ -36,7 +28,7 @@ public final class FlipFeed {
     public long connectedAt() { return connectedAt; }
     public int received() { return received; }
     /** The Minecraft name the server signed us in as, or null. */
-    public String signedInAs() { Login.Session s = session; return s == null ? null : s.name(); }
+    public String signedInAs() { return Api.signedInAs(); }
 
     /** Drop the current connection and reconnect with the latest settings. */
     public void restart() {
@@ -55,7 +47,7 @@ public final class FlipFeed {
             Settings s = Settings.get();
             int gen = generation;
             if (!s.enabled) { state = "Off"; connectedAt = 0; sleep(1_000); continue; }
-            if (s.server == null || s.server.isBlank()) { state = "No server set"; connectedAt = 0; sleep(1_000); continue; }
+            if (Api.base().isEmpty()) { state = "This build has no server set"; connectedAt = 0; sleep(5_000); continue; }
             try {
                 String code = stream(s, gen);
                 if (code != null) {
@@ -78,29 +70,24 @@ public final class FlipFeed {
 
     /** Reads the stream until it ends or settings change. Returns an error state to wait on, or null to retry soon. */
     private String stream(Settings s, int gen) throws Exception {
-        String base = s.server.trim().replaceAll("/+$", "");
+        String base = Api.base();
         if (!base.startsWith("http://") && !base.startsWith("https://")) return "Server must start with http:// or https://";
         HttpRequest.Builder req = HttpRequest.newBuilder(URI.create(base + "/v1/stream"))
             .header("accept", "text/event-stream")
             .header("user-agent", "Flipper0-mod")
             .GET();
-        Login.Session current = session;
-        if (current == null || !base.equals(sessionBase) || current.expiresAt() - System.currentTimeMillis() < 60_000) {
-            state = "Signing in to " + base;
-            try {
-                current = Login.signIn(http, base);
-            } catch (Login.NotAllowed e) {
-                session = null;
-                refused = true;
-                return e.getMessage() + " (change the server or turn the feed off and on to retry)";
-            }
-            session = current;
-            sessionBase = base;
+        Login.Session current;
+        state = "Signing in";
+        try {
+            current = Api.session();
+        } catch (Login.NotAllowed e) {
+            refused = true;
+            return e.getMessage() + " (turn the feed off and on to retry)";
         }
         req.header("authorization", "Bearer " + current.token());
-        state = "Connecting to " + base;
-        HttpResponse<InputStream> res = http.send(req.build(), HttpResponse.BodyHandlers.ofInputStream());
-        if (res.statusCode() == 401) { res.body().close(); session = null; state = "Session ended, signing in again"; return null; }
+        state = "Connecting";
+        HttpResponse<InputStream> res = Api.HTTP.send(req.build(), HttpResponse.BodyHandlers.ofInputStream());
+        if (res.statusCode() == 401) { res.body().close(); Api.forgetSession(); state = "Session ended, signing in again"; return null; }
         if (res.statusCode() == 429) { res.body().close(); return "Server has too many connections, retrying in a minute"; }
         if (res.statusCode() != 200) { res.body().close(); return "Server answered " + res.statusCode(); }
 
@@ -130,7 +117,7 @@ public final class FlipFeed {
 
     private void handle(String json) {
         try {
-            Flip flip = GSON.fromJson(json, Flip.class);
+            Flip flip = Api.GSON.fromJson(json, Flip.class);
             if (flip == null || flip.id == null || flip.id.isBlank()) return;
             received++;
             onFlip.accept(flip);

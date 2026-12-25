@@ -97,10 +97,27 @@ test("server: sign in over HTTP, then stream flips", async () => {
     const reader = stream.body.getReader();
     let text = new TextDecoder().decode((await reader.read()).value);
     assert.match(text, /event: hello/);
-    engine.emit("flip", { id: "x", item: "Test" });
+    // Alice starts on the high-margin preset: a 2M flip is filtered out, a 40M one gets through as priority.
+    const base40 = { item: "Hyperion", key: "HYPERION", cost: 300_000_000, source: "LBIN", volume: 5, volatility: 10, sellDays: 0.2, ageDays: null };
+    engine.emit("flip", { ...base40, id: "small", profit: 2_000_000, percent: 20 });
+    engine.emit("flip", { ...base40, id: "big", profit: 40_000_000, percent: 13 });
     while (!text.includes("event: flip")) text += new TextDecoder().decode((await reader.read()).value);
-    assert.match(text, /"id":"x"/);
+    assert.doesNotMatch(text, /"id":"small"/);
+    assert.match(text, /"id":"big"/);
+    assert.match(text, /"priority":true/);
     ctrl.abort();
+
+    // Settings live on the server, per account.
+    const got = await (await fetch(`${base}/v1/settings`, { headers })).json();
+    assert.strictEqual(got.filter.minProfit, 8_000_000);
+    const put = await fetch(`${base}/v1/settings`, { method: "PUT", headers, body: JSON.stringify({ filter: { ...got.filter, minProfit: 1_000_000, minPercent: -5, junk: 1 } }) });
+    const saved = (await put.json()).filter;
+    assert.strictEqual(saved.minProfit, 1_000_000);
+    assert.strictEqual(saved.minPercent, 5); // bad value falls back to the default
+    assert.strictEqual(saved.junk, undefined);
+    const preset = await (await fetch(`${base}/v1/settings/preset`, { method: "POST", headers, body: JSON.stringify({ name: "default" }) })).json();
+    assert.strictEqual(preset.filter.minProfit, 500_000);
+    assert.strictEqual((await fetch(`${base}/v1/settings`, { method: "PUT", body: "{}" })).status, 401);
 
     const bad = await fetch(`${base}/v1/auth/verify`, { method: "POST", body: "{nope" });
     assert.strictEqual(bad.status, 400);

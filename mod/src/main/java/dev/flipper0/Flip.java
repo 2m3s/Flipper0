@@ -22,4 +22,6 @@ public final class Flip {
     public Double sellDays;
     public Integer ageDays;
     public List<String> details = List.of();
+    /** At or over your priority profit (set by the server from your filter). */
+    public boolean priority;
 }

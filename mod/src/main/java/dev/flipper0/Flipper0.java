@@ -106,15 +106,13 @@ public final class Flipper0 implements ClientModInitializer {
             Settings s = Settings.get();
             if (mc.player == null || !s.enabled) return;
             if (s.onlyOnHypixel && !onHypixel(mc)) return;
-            if (FlipFilter.reject(flip, s.filter) != null) return;
             synchronized (recent) {
                 recent.addFirst(new Shown(flip, System.currentTimeMillis()));
                 while (recent.size() > 50) recent.removeLast();
             }
             mc.player.sendSystemMessage(line(flip).append(keyHint()));
             if (s.sound) {
-                boolean priority = s.filter.priorityProfit > 0 && flip.profit >= s.filter.priorityProfit;
-                mc.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.NOTE_BLOCK_PLING, priority ? 2.0f : 1.0f));
+                mc.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.NOTE_BLOCK_PLING, flip.priority ? 2.0f : 1.0f));
             }
         });
     }
@@ -175,13 +173,12 @@ public final class Flipper0 implements ClientModInitializer {
     /** Opens the most profitable flip shown in the last 20 seconds; priority flips win. null if it opened. */
     static String openBest() {
         long now = System.currentTimeMillis();
-        long priority = Settings.get().filter.priorityProfit;
         Flip pick = null;
         synchronized (recent) {
             for (Shown s : recent) {
                 if (now - s.at() > BEST_WINDOW_MS) break;
                 if (pick == null) { pick = s.flip(); continue; }
-                boolean sp = priority > 0 && s.flip().profit >= priority, pp = priority > 0 && pick.profit >= priority;
+                boolean sp = s.flip().priority, pp = pick.priority;
                 if ((sp && !pp) || (sp == pp && s.flip().profit > pick.profit)) pick = s.flip();
             }
         }

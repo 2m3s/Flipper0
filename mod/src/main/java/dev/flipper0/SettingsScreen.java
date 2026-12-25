@@ -12,33 +12,44 @@ import net.minecraft.network.chat.Component;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
-/** /flipper0: margins, profit and the rest of the filter, the server address and the open key. */
+/**
+ * /flipper0: your flip filter (kept on the Flipper0 server under your Minecraft account), this PC's toggles, the open
+ * key and a few actions. Everything Flipper0 does is in here; there are no other commands.
+ */
 public final class SettingsScreen extends Screen {
     private static final int PANEL_W = 340;
-    private static final int PANEL_H = 300;
+    private static final int PANEL_H = 280;
     private static final int ROW = 24;
     private static final int LABEL_W = 92;
     private static final int BOX_W = 66;
 
+    /** The last filter the server sent, so the screen opens filled in while it fetches a fresh one. */
+    private static Filter cached;
+
     private final Screen parent;
     private final List<Field> fields = new ArrayList<>();
     private final List<Label> labels = new ArrayList<>();
-    private EditBox serverBox;
+    private Filter filter;
+    private boolean loading;
+    private boolean saving;
+    private String loadError;
     private String status = "";
-    private int statusY;
     private boolean statusBad;
+    private int statusY;
 
-    /** A text box bound to one setting. `parse` returns the setter, or throws NumberFormatException on bad input. */
+    /** A text box bound to one filter value. `parse` returns the setter, or throws NumberFormatException. */
     private record Field(String name, EditBox box, Function<String, Runnable> parse) {}
-    private record Label(String text, int x, int y, String hint) {}
+    private record Label(String text, int x, int y) {}
 
     public SettingsScreen(Screen parent) {
         super(Component.literal("Flipper0"));
         this.parent = parent;
+        this.filter = copy(cached);
     }
 
     private int left() { return (width - PANEL_W) / 2; }
@@ -47,6 +58,22 @@ public final class SettingsScreen extends Screen {
     @Override
     protected void init() {
         rebuild();
+        if (!loading) fetch();
+    }
+
+    private void fetch() {
+        loading = true;
+        loadError = null;
+        Api.loadFilter().whenComplete((f, err) -> minecraft.execute(() -> {
+            loading = false;
+            if (err != null) {
+                loadError = message(err);
+            } else {
+                cached = f;
+                filter = copy(f);
+            }
+            rebuild();
+        }));
     }
 
     private void rebuild() {
@@ -54,110 +81,113 @@ public final class SettingsScreen extends Screen {
         fields.clear();
         labels.clear();
         Settings s = Settings.get();
-        Settings.Filter f = s.filter;
         int x1 = left() + 8, x2 = left() + PANEL_W / 2 + 4;
         int y = top() + 26;
+        int third = (PANEL_W - 16 - 2 * 4) / 3;
 
-        coins("Min profit", x1, y, () -> f.minProfit, v -> f.minProfit = v, "Smallest profit after AH fees, e.g. 8m");
-        decimal("Min margin %", x2, y, () -> f.minPercent, v -> f.minPercent = v, "Profit as a percent of the price you pay");
-        y += ROW;
-        decimal("Min sales/day", x1, y, () -> f.minVolume, v -> f.minVolume = v, "How often the item sells (from the last 3 days)");
-        coins("Max cost", x2, y, () -> f.maxCost, v -> f.maxCost = v, "Most you'll pay for one flip. 0 = no limit");
-        y += ROW;
-        decimal("Max sell days", x1, y, () -> f.maxSellDays, v -> f.maxSellDays = v, "Hide items that take longer to sell. 0 = off");
-        integer("Max swing %", x2, y, () -> f.maxVolatility, v -> f.maxVolatility = v, "Hide items whose prices jump around more. 0 = off");
-        y += ROW;
-        integer("Min item age", x1, y, () -> f.minAgeDays, v -> f.minAgeDays = v, "Days. Hide items newer than this. 0 = off");
-        coins("Priority profit", x2, y, () -> f.priorityProfit, v -> f.priorityProfit = v, "Flips this big play a higher sound. 0 = off");
-        y += ROW + 6;
+        if (filter != null) {
+            Filter f = filter;
+            coins("Min profit", x1, y, () -> f.minProfit, v -> f.minProfit = v, "Smallest profit after AH fees, e.g. 8m");
+            decimal("Min margin %", x2, y, () -> f.minPercent, v -> f.minPercent = v, "Profit as a percent of the price you pay");
+            y += ROW;
+            decimal("Min sales/day", x1, y, () -> f.minVolume, v -> f.minVolume = v, "How often the item sells (from the last 3 days)");
+            coins("Max cost", x2, y, () -> f.maxCost, v -> f.maxCost = v, "Most you'll pay for one flip. 0 = no limit");
+            y += ROW;
+            decimal("Max sell days", x1, y, () -> f.maxSellDays, v -> f.maxSellDays = v, "Hide items that take longer to sell. 0 = off");
+            integer("Max swing %", x2, y, () -> f.maxVolatility, v -> f.maxVolatility = v, "Hide items whose prices jump around more. 0 = off");
+            y += ROW;
+            integer("Min item age", x1, y, () -> f.minAgeDays, v -> f.minAgeDays = v, "Days. Hide items newer than this. 0 = off");
+            coins("Priority profit", x2, y, () -> f.priorityProfit, v -> f.priorityProfit = v, "Flips this big play a higher sound and win Open best flip. 0 = off");
+            y += ROW + 4;
+        } else {
+            labels.add(new Label(loading ? "Loading your settings from the server..." : "Couldn't load your settings: " + loadError, x1, y + 6));
+            if (!loading) {
+                addRenderableWidget(Button.builder(Component.literal("Retry"), b -> { fetch(); rebuild(); })
+                    .bounds(left() + PANEL_W - 8 - 64, y, 64, 20).build());
+            }
+            y += 4 * ROW + 4;
+        }
 
-        labels.add(new Label("Server", x1, y + 6, "Your Flipper0 server, e.g. http://<server-ip>:3010"));
-        serverBox = new EditBox(font, x1 + 48, y, PANEL_W - 64, 20, Component.literal("Server"));
-        serverBox.setMaxLength(200);
-        serverBox.setValue(s.server == null ? "" : s.server);
-        addRenderableWidget(serverBox);
-        y += ROW;
-        y += 4;
-
-        int bw = (PANEL_W - 16 - 3 * 4) / 4;
+        int quarter = (PANEL_W - 16 - 3 * 4) / 4;
         int bx = x1;
-        toggle(bx, y, bw, "Feed", s.enabled, () -> { s.enabled = !s.enabled; });
-        toggle(bx += bw + 4, y, bw, "Sound", s.sound, () -> { s.sound = !s.sound; });
-        toggle(bx += bw + 4, y, bw, "Hypixel only", s.onlyOnHypixel, () -> { s.onlyOnHypixel = !s.onlyOnHypixel; });
-        String finders = f.sources.size() == 1 ? f.sources.get(0) : "Both";
-        addRenderableWidget(Button.builder(Component.literal("Finder: " + finders), b -> {
-                keepTyped();
-                if (f.sources.size() != 1) f.sources = new ArrayList<>(List.of("LBIN"));
-                else if (f.sources.contains("LBIN")) f.sources = new ArrayList<>(List.of("MEDIAN"));
-                else f.sources = new ArrayList<>(List.of("LBIN", "MEDIAN"));
-                rebuild();
-            }).bounds(bx + bw + 4, y, bw, 20)
-            .tooltip(Tooltip.create(Component.literal("LBIN: under the next cheapest BIN. MEDIAN: under the recent median sale.")))
-            .build());
+        toggle(bx, y, quarter, "Feed", s.enabled, () -> s.enabled = !s.enabled);
+        toggle(bx += quarter + 4, y, quarter, "Sound", s.sound, () -> s.sound = !s.sound);
+        toggle(bx += quarter + 4, y, quarter, "Hypixel only", s.onlyOnHypixel, () -> s.onlyOnHypixel = !s.onlyOnHypixel);
+        if (filter != null) {
+            Filter f = filter;
+            String finders = f.sources.size() == 1 ? f.sources.get(0) : "Both";
+            addRenderableWidget(Button.builder(Component.literal("Finder: " + finders), b -> {
+                    keepTyped();
+                    if (f.sources.size() != 1) f.sources = new ArrayList<>(List.of("LBIN"));
+                    else if (f.sources.contains("LBIN")) f.sources = new ArrayList<>(List.of("MEDIAN"));
+                    else f.sources = new ArrayList<>(List.of("LBIN", "MEDIAN"));
+                    rebuild();
+                }).bounds(bx + quarter + 4, y, quarter, 20)
+                .tooltip(Tooltip.create(Component.literal("LBIN: under the next cheapest BIN. MEDIAN: under the recent median sale.")))
+                .build());
+        }
         y += ROW;
 
-        int hw = (PANEL_W - 16 - 2 * 4) / 3;
-        addRenderableWidget(Button.builder(Component.literal("High margin preset"), b -> preset(Settings.Filter.highMargin(), "High margin preset loaded"))
-            .bounds(x1, y, hw, 20)
-            .tooltip(Tooltip.create(Component.literal("8M+ profit, 8%+, sells daily within 2 days, steady prices, "
-                + "8-15M flips need 12%+, 250M+ buys need 12%+")))
-            .build());
-        addRenderableWidget(Button.builder(Component.literal("Default preset"), b -> preset(Settings.Filter.defaults(), "Default preset loaded"))
-            .bounds(x1 + hw + 4, y, hw, 20).build());
+        if (filter != null) {
+            addRenderableWidget(Button.builder(Component.literal("High margin preset"), b -> preset("highmargin", "High margin preset loaded"))
+                .bounds(x1, y, third, 20)
+                .tooltip(Tooltip.create(Component.literal("8M+ profit, 8%+, sells daily within 2 days, steady prices, "
+                    + "8-15M flips need 12%+, 250M+ buys need 12%+")))
+                .build());
+            addRenderableWidget(Button.builder(Component.literal("Default preset"), b -> preset("default", "Default preset loaded"))
+                .bounds(x1 + third + 4, y, third, 20).build());
+        }
         Component key = Keys.OPEN_FLIP.isUnbound() ? Component.literal("not set").withStyle(ChatFormatting.RED)
             : Keys.OPEN_FLIP.getTranslatedKeyMessage().copy().withStyle(ChatFormatting.YELLOW);
         addRenderableWidget(Button.builder(Component.literal("Open key: ").append(key), b -> {
-                if (!apply()) return;
+                keepTyped();
                 minecraft.gui.setScreen(new KeyBindsScreen(this, minecraft.options));
-            }).bounds(x1 + 2 * (hw + 4), y, hw, 20)
+            }).bounds(x1 + 2 * (third + 4), y, third, 20)
             .tooltip(Tooltip.create(Component.literal("Press it when a flip comes in to open that auction. You still press Buy yourself.")))
             .build());
         y += ROW;
 
         addRenderableWidget(Button.builder(Component.literal("Open best flip"), b -> {
-                if (!apply()) return;
                 String why = Flipper0.openBest();
                 if (why == null) minecraft.gui.setScreen(null); else fail(why);
-            }).bounds(x1, y, hw, 20)
+            }).bounds(x1, y, third, 20)
             .tooltip(Tooltip.create(Component.literal("Opens the most profitable flip from the last 20 seconds (priority flips first).")))
             .build());
         addRenderableWidget(Button.builder(Component.literal("Test line"), b -> {
                 Flipper0.sendTestLine();
-                status = "Sent an example flip to chat";
-                statusBad = false;
-            }).bounds(x1 + hw + 4, y, hw, 20)
+                ok("Sent an example flip to chat");
+            }).bounds(x1 + third + 4, y, third, 20)
             .tooltip(Tooltip.create(Component.literal("Shows what a flip looks like in chat.")))
             .build());
-        addRenderableWidget(Button.builder(Component.literal("Reload file"), b -> {
+        addRenderableWidget(Button.builder(Component.literal("Reconnect"), b -> {
                 Settings.load();
+                Api.forgetSession();
                 Flipper0.restartFeed();
-                status = "Reloaded config/flipper0.json";
-                statusBad = false;
-                rebuild();
-            }).bounds(x1 + 2 * (hw + 4), y, hw, 20)
-            .tooltip(Tooltip.create(Component.literal("Re-reads config/flipper0.json after you edit it by hand (rules, blacklist, whitelist).")))
+                ok("Reconnecting");
+            }).bounds(x1 + 2 * (third + 4), y, third, 20)
+            .tooltip(Tooltip.create(Component.literal("Signs in again and reconnects the flip feed.")))
             .build());
         y += ROW + 4;
         statusY = y + 6;
 
-        addRenderableWidget(Button.builder(Component.literal("Save").withStyle(ChatFormatting.GREEN), b -> {
-            if (apply()) { status = "Saved"; statusBad = false; }
-        }).bounds(left() + PANEL_W - 8 - 130, y, 62, 20).build());
+        if (filter != null) {
+            addRenderableWidget(Button.builder(Component.literal(saving ? "Saving..." : "Save").withStyle(ChatFormatting.GREEN), b -> save(false))
+                .bounds(left() + PANEL_W - 8 - 130, y, 62, 20).build());
+        }
         addRenderableWidget(Button.builder(Component.translatable("gui.done"), b -> onClose())
             .bounds(left() + PANEL_W - 8 - 64, y, 64, 20).build());
     }
 
     // ---------- fields ----------
 
-    private EditBox box(String name, int x, int y, String value, String hint, Function<String, Runnable> parse) {
-        labels.add(new Label(name, x, y + 6, hint));
+    private void box(String name, int x, int y, String value, String hint, Function<String, Runnable> parse) {
+        labels.add(new Label(name, x, y + 6));
         EditBox b = new EditBox(font, x + LABEL_W, y, BOX_W, 20, Component.literal(name));
         b.setMaxLength(16);
         b.setValue(value);
         b.setTooltip(Tooltip.create(Component.literal(hint)));
         addRenderableWidget(b);
         fields.add(new Field(name, b, parse));
-        return b;
     }
 
     private void coins(String name, int x, int y, Supplier<Long> get, Consumer<Long> set, String hint) {
@@ -192,22 +222,11 @@ public final class SettingsScreen extends Screen {
         }).bounds(x, y, w, 20).build());
     }
 
-    private void preset(Settings.Filter filter, String message) {
-        Settings.get().filter = filter;
-        Settings.save();
-        status = message;
-        statusBad = false;
-        rebuild();
-    }
+    // ---------- saving ----------
 
-    /** Saves what was typed before a button rebuilds the screen, if it's valid. */
-    private void keepTyped() {
-        apply();
-    }
-
-    /** Writes every box to the settings. false (and nothing changed) if any box has a bad value. */
-    private boolean apply() {
-        Settings s = Settings.get();
+    /** Copies the boxes into the filter being edited. false if a box has a bad value (nothing changed). */
+    private boolean readBoxes() {
+        if (filter == null) return true;
         List<Runnable> setters = new ArrayList<>();
         for (Field field : fields) {
             try {
@@ -216,22 +235,70 @@ public final class SettingsScreen extends Screen {
                 return fail(field.name() + ": not a valid number");
             }
         }
-        String server = serverBox.getValue().trim();
-        if (!server.isEmpty() && !server.startsWith("http://") && !server.startsWith("https://")) {
-            return fail("Server must start with http:// or https://");
-        }
         setters.forEach(Runnable::run);
-        boolean serverChanged = !server.equals(s.server == null ? "" : s.server);
-        s.server = server;
-        Settings.save();
-        if (serverChanged) Flipper0.restartFeed();
         return true;
+    }
+
+    /** Keeps what was typed when a button rebuilds the screen. */
+    private void keepTyped() {
+        readBoxes();
+    }
+
+    private void save(boolean thenClose) {
+        if (filter == null || saving || !readBoxes()) return;
+        saving = true;
+        rebuild();
+        Api.saveFilter(filter).whenComplete((f, err) -> minecraft.execute(() -> {
+            saving = false;
+            if (err != null) {
+                fail("Couldn't save: " + message(err));
+                if (thenClose && minecraft.gui.screen() != this) chat("Flipper0 couldn't save your settings: " + message(err));
+            } else {
+                cached = f;
+                filter = copy(f);
+                ok("Saved");
+            }
+            if (minecraft.gui.screen() == this) rebuild();
+        }));
+        if (thenClose) minecraft.gui.setScreen(parent);
+    }
+
+    private void preset(String name, String message) {
+        if (saving) return;
+        saving = true;
+        rebuild();
+        CompletableFuture<Filter> call = Api.loadPreset(name);
+        call.whenComplete((f, err) -> minecraft.execute(() -> {
+            saving = false;
+            if (err != null) fail("Couldn't load the preset: " + message(err));
+            else { cached = f; filter = copy(f); ok(message); }
+            rebuild();
+        }));
     }
 
     private boolean fail(String message) {
         status = message;
         statusBad = true;
         return false;
+    }
+
+    private void ok(String message) {
+        status = message;
+        statusBad = false;
+    }
+
+    private static void chat(String text) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player != null) mc.player.sendSystemMessage(Component.literal("[Flipper0] " + text).withStyle(ChatFormatting.RED));
+    }
+
+    private static String message(Throwable err) {
+        Throwable t = err.getCause() != null ? err.getCause() : err;
+        return t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage();
+    }
+
+    private static Filter copy(Filter f) {
+        return f == null ? null : Api.GSON.fromJson(Api.GSON.toJson(f), Filter.class);
     }
 
     // ---------- drawing ----------
@@ -241,19 +308,22 @@ public final class SettingsScreen extends Screen {
         super.extractRenderState(g, mouseX, mouseY, delta);
         int l = left(), t = top();
         g.text(font, Component.literal("Flipper0").withStyle(ChatFormatting.AQUA, ChatFormatting.BOLD), l + 8, t + 8, 0xFFFFFFFF, true);
-        String feed = Flipper0.feedState() + (Flipper0.connected() ? " \u00b7 " + Flipper0.received() + " flips received" : "");
+        String feed = Flipper0.feedState() + (Flipper0.connected() ? " \u00b7 " + Flipper0.received() + " flips" : "");
         g.text(font, feed, l + 70, t + 8, Flipper0.connected() ? 0xFF66FF88 : 0xFF9AA4B2, false);
-        g.text(font, "Signs in with your Minecraft account automatically, no key needed", l + 8, t + PANEL_H - 12, 0xFF6C7480, false);
         for (Label label : labels) g.text(font, label.text(), label.x(), label.y(), 0xFFD0D6DE, false);
-        if (!status.isEmpty()) {
-            g.text(font, status, l + 8, statusY, statusBad ? 0xFFFF6666 : 0xFF66FF88, false);
-        }
+        if (!status.isEmpty()) g.text(font, status, l + 8, statusY, statusBad ? 0xFFFF6666 : 0xFF66FF88, false);
+        g.text(font, "Your settings are saved to your Minecraft account. No key needed.", l + 8, statusY + 22, 0xFF6C7480, false);
     }
 
     @Override
     public void onClose() {
-        if (!apply()) return; // stay open so the bad value can be fixed
-        minecraft.gui.setScreen(parent);
+        if (filter != null && !readBoxes()) return; // stay open so the bad value can be fixed
+        if (filter != null && changed()) save(true);
+        else minecraft.gui.setScreen(parent);
+    }
+
+    private boolean changed() {
+        return cached == null || !Api.GSON.toJson(cached).equals(Api.GSON.toJson(filter));
     }
 
     @Override
