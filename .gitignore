@@ -1,0 +1,25 @@
+# Secrets and runtime data
+.env
+.env.*
+!.env.example
+server/data/
+*.log
+
+# Private filter exports (may name real players)
+cofl-config/
+
+# Node
+node_modules/
+
+# Gradle / IDE
+.gradle/
+build/
+run/
+out/
+bin/
+.idea/
+*.iml
+.vscode/
+.settings/
+.classpath
+.project

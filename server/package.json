@@ -1,0 +1,15 @@
+﻿{
+  "name": "flipper0-server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Hypixel SkyBlock auction flip scanner that feeds the Flipper0 mod.",
+  "main": "src/server.js",
+  "license": "MIT",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
